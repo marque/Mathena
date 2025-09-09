@@ -1,0 +1,471 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Mathena</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      :root { --ink:#111; --muted:#666; --line:#e5e7eb; --accent:#1e90ff; }
+      * { box-sizing: border-box; }
+      body { font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial;
+             color: var(--ink); background:#fff; margin:0; padding:24px; }
+      .shell { max-width: 900px; margin: 0 auto; }
+      header { display:flex; align-items:center; justify-content:space-between; margin-bottom:16px; gap:12px; flex-wrap:wrap; }
+      h1 { font-weight:800; letter-spacing:.3px; margin:0; }
+      .toolbar { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+      select, button, input[type="number"] { padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:#fff; }
+      button { cursor:pointer; }
+      button.primary { border-color:var(--accent); }
+      .badge { padding:4px 10px; border-radius:999px; background:#f3f4f6; font-size:12px; }
+      .sheet { border:2px solid var(--line); border-radius:16px; padding:20px; }
+      .meta { display:flex; gap:18px; align-items:center; margin-bottom:14px; color:var(--muted); flex-wrap:wrap; }
+      .problems { display:grid; grid-template-columns: repeat(2, 1fr); gap:16px 28px; }
+      .item { display:flex; align-items:center; gap:10px; padding:10px 12px; border:1px solid #f2f2f2; border-radius:12px; }
+      .num { font-weight:700; width:26px; text-align:right; }
+      .expr { font-size:20px; letter-spacing:.3px; min-width:140px; }
+      .ans  { width:110px; padding:10px; font-size:18px; border:1px solid var(--line); border-radius:10px; }
+      .ans.correct { border-color:#16a34a; background:#f0fdf4; }
+      .ans.wrong   { border-color:#dc2626; background:#fef2f2; }
+      .feedback { font-size:13px; color:var(--muted); margin-left:4px; }
+      .footer { display:flex; align-items:center; justify-content:space-between; margin-top:18px; flex-wrap:wrap; gap:10px; }
+      .score { color:var(--muted); }
+      .hidden { display:none; }
+      .row { display:flex; align-items:center; gap:8px; }
+      @media (max-width:700px){ .problems { grid-template-columns:1fr; } }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <header>
+        <h1>Mathena</h1>
+        <div class="toolbar">
+          <!-- Mode: either Set A (200 pages) or Legacy (from questions.json) -->
+          <label>
+            Mode
+            <select id="mode">
+              <option value="setA">Set A (200 pages)</option>
+              <option value="legacy">Legacy (from questions.json)</option>
+            </select>
+          </label>
+
+          <!-- For Set A -->
+          <span id="setALabel" class="badge">A‑001</span>
+          <div class="row" id="pageJump">
+            <label for="pageInput" class="badge" title="Jump to page (1–200)">Go to</label>
+            <input id="pageInput" type="number" min="1" max="200" value="1" style="width:84px" />
+            <button id="jumpBtn">Go</button>
+          </div>
+
+          <!-- For Legacy -->
+          <label id="legacyPicker" class="hidden">
+            Worksheet
+            <select id="sheet"></select>
+          </label>
+
+          <span id="pagesBadge" class="badge">Page 1 / 1</span>
+
+          <!-- TIMER UI -->
+          <span id="timerDisplay" class="badge">00:00</span>
+          <button id="timerBtn" class="primary">Start</button>
+        </div>
+      </header>
+
+      <div class="sheet">
+        <div class="meta">
+          <div id="sheetTitle">Set A — 200 manual pages, 8 problems each.</div>
+          <div class="badge" id="pageInfo">8 problems per page</div>
+          <div class="badge" id="pageTimeBadge" title="Recorded time for this page">—</div>
+        </div>
+
+        <div id="problems" class="problems"></div>
+
+        <div class="footer">
+          <div class="score" id="score">Score: 0 / 0</div>
+          <div class="row">
+            <button id="prevBtn">Prev</button>
+            <button id="submitBtn" class="primary">Submit Page</button>
+            <button id="nextBtn">Next</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module">
+      // ---- Firebase init (optional right now; fill YOUR appId when ready) ----
+      import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-app.js";
+      const firebaseConfig = {
+        apiKey: "AIzaSyCJnVjq74kQeu4PqJd-f9iYe9nCBDbJmmI",
+        authDomain: "mathena-b1e84.firebaseapp.com",
+        projectId: "mathena-b1e84",
+        storageBucket: "mathena-b1e84.appspot.com",
+        messagingSenderId: "883936587804",
+        appId: "YOUR_APP_ID_HERE"
+      };
+      initializeApp(firebaseConfig);
+
+      // ---- Elements ----
+      const modeSel = document.getElementById('mode');
+      const setALabel = document.getElementById('setALabel');
+      const pageJump = document.getElementById('pageJump');
+      const pageInput = document.getElementById('pageInput');
+      const jumpBtn = document.getElementById('jumpBtn');
+
+      const sel = document.getElementById('sheet'); // legacy
+      const probsEl = document.getElementById('problems');
+      const scoreEl = document.getElementById('score');
+      const pagesBadge = document.getElementById('pagesBadge');
+      const sheetTitle = document.getElementById('sheetTitle');
+      const submitBtn = document.getElementById('submitBtn');
+      const nextBtn = document.getElementById('nextBtn');
+      const prevBtn = document.getElementById('prevBtn');
+      const pageInfo = document.getElementById('pageInfo');
+      const pageTimeBadge = document.getElementById('pageTimeBadge');
+      const legacyPicker = document.getElementById('legacyPicker');
+
+      // Timer elements
+      const timerDisplay = document.getElementById('timerDisplay');
+      const timerBtn = document.getElementById('timerBtn');
+
+      // ---- Settings ----
+      const PAGE_SIZE = 8; // 7 if you want seven per page
+
+      // ---- State ----
+      // Legacy (questions.json) state
+      let all = [];
+      let sheets = [];
+      let currentSheet = null;
+      let filtered = [];
+      let legacyPages = [];
+      let legacyPageIndex = 0;
+
+      // Set A state
+      let setAPages = []; // 200 pages, each is [{a,b,type,answer,id}, ...8]
+      let setAPageIndex = 0; // 0..199
+
+      // Shared
+      let gradedThisPage = false;
+      let totalCorrect = 0, totalAttempted = 0;
+      const recordedTimes = new Map(); // key -> ms
+
+      // ---- Timer ----
+      let elapsedMs = 0;
+      let running = false;
+      let rafId = null;
+      let lastTs = 0;
+
+      const fmt = (ms) => {
+        const total = Math.floor(ms / 1000);
+        const m = Math.floor(total / 60).toString().padStart(2, '0');
+        const s = (total % 60).toString().padStart(2, '0');
+        return `${m}:${s}`;
+      };
+      function renderTimerControls() {
+        timerDisplay.textContent = fmt(elapsedMs);
+        timerBtn.textContent = running ? 'Pause' : (elapsedMs > 0 ? 'Resume' : 'Start');
+      }
+      function tick(ts) {
+        if (!running) return;
+        if (!lastTs) lastTs = ts;
+        const delta = ts - lastTs;
+        lastTs = ts;
+        elapsedMs += delta;
+        renderTimerControls();
+        rafId = requestAnimationFrame(tick);
+      }
+      function startTimer() {
+        if (running) return;
+        running = true; lastTs = 0;
+        rafId = requestAnimationFrame(tick);
+        renderTimerControls();
+      }
+      function pauseTimer() {
+        if (!running) return;
+        running = false;
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = null; lastTs = 0;
+        renderTimerControls();
+      }
+      function resetTimer() { pauseTimer(); elapsedMs = 0; renderTimerControls(); }
+      timerBtn.addEventListener('click', () => running ? pauseTimer() : startTimer());
+
+      // ---- Deterministic PRNG (so pages are stable across sessions) ----
+      function mulberry32(seed) {
+        return function() {
+          let t = seed += 0x6D2B79F5;
+          t = Math.imul(t ^ t >>> 15, t | 1);
+          t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+          return ((t ^ t >>> 14) >>> 0) / 4294967296;
+        };
+      }
+
+      // Helpers to sample within ranges with constraints
+      function randInt(rng, lo, hi) {
+        return lo + Math.floor(rng() * (hi - lo + 1));
+      }
+
+      // Generators for the four bands
+      function genAddWithin10(rng) {
+        // no-carry, sums <= 10, both 0..10
+        let a, b, sum;
+        do {
+          a = randInt(rng, 0, 9);
+          b = randInt(rng, 0, 9);
+          sum = a + b;
+        } while (sum > 10);
+        return { a, b, type: 'add', answer: a + b };
+      }
+      function genAddWithin20(rng) {
+        // allow carry, sums 11..20
+        let a, b, sum;
+        do {
+          a = randInt(rng, 2, 15);
+          b = randInt(rng, 2, 15);
+          sum = a + b;
+        } while (sum < 11 || sum > 20);
+        return { a, b, type: 'add', answer: a + b };
+      }
+      function genSubWithin10(rng) {
+        // a,b in 0..10, ensure non-negative result and within 0..10
+        let a, b, diff;
+        do {
+          a = randInt(rng, 0, 10);
+          b = randInt(rng, 0, 10);
+          if (b > a) [a,b] = [b,a];
+          diff = a - b;
+        } while (diff < 0 || diff > 10);
+        return { a, b, type: 'sub', answer: a - b };
+      }
+      function genSubWithin20(rng) {
+        // a,b 5..20, non-negative, result within 0..20
+        let a, b;
+        a = randInt(rng, 8, 20);
+        b = randInt(rng, 0, a);
+        return { a, b, type: 'sub', answer: a - b };
+      }
+
+      function labelFor(q) {
+        return q.type === 'sub' ? `${q.a} − ${q.b} =` : `${q.a} + ${q.b} =`;
+      }
+
+      // Build Set A pages (200 x 8) deterministically
+      function buildSetA() {
+        const rng = mulberry32(1337); // fixed seed
+        const pages = [];
+        for (let p = 1; p <= 200; p++) {
+          let gen;
+          if (p <= 50) gen = genAddWithin10;
+          else if (p <= 100) gen = genAddWithin20;
+          else if (p <= 150) gen = genSubWithin10;
+          else gen = genSubWithin20;
+
+          const page = [];
+          const seen = new Set();
+          while (page.length < PAGE_SIZE) {
+            const q = gen(rng);
+            const key = `${q.type}:${q.a}:${q.b}`;
+            if (seen.has(key)) continue; // avoid duplicates on a page
+            seen.add(key);
+            // Attach a stable id for the page context
+            page.push({ ...q });
+          }
+          pages.push(page);
+        }
+        return pages;
+      }
+
+      // ---- Rendering ----
+      function keyFor(mode, index, sheet) {
+        return mode === 'setA' ? `A:${index}` : `L:${sheet}:${index}`;
+      }
+
+      function renderSetAPage() {
+        const totalPages = setAPages.length; // 200
+        const page = setAPages[setAPageIndex] || [];
+        setALabel.textContent = `A‑${String(setAPageIndex + 1).padStart(3,'0')}`;
+        pagesBadge.textContent = `Page ${setAPageIndex + 1} / ${totalPages}`;
+        pageInfo.textContent = `${PAGE_SIZE} problems per page`;
+        sheetTitle.textContent = `Set A — ${setALabel.textContent}`;
+
+        probsEl.innerHTML = page.map((q, i) => `
+          <div class="item">
+            <div class="num">${i + 1}.</div>
+            <div class="expr">${labelFor(q)}</div>
+            <input class="ans" inputmode="numeric" pattern="[0-9]*" data-idx="${i}" placeholder="…" />
+            <span class="feedback" id="fb-a-${i}"></span>
+          </div>
+        `).join('');
+
+        gradedThisPage = false;
+        prevBtn.disabled = (setAPageIndex === 0);
+        nextBtn.disabled = (setAPageIndex >= totalPages - 1);
+        scoreEl.textContent = `Score: ${totalCorrect} / ${totalAttempted}`;
+
+        // timer state for this page
+        resetTimer();
+        const rec = recordedTimes.get(keyFor('setA', setAPageIndex));
+        pageTimeBadge.textContent = rec != null ? `Time: ${fmt(rec)}` : '—';
+        pageInput.value = String(setAPageIndex + 1);
+      }
+
+      function renderLegacyPage() {
+        const page = legacyPages[legacyPageIndex] || [];
+        pagesBadge.textContent = `Page ${legacyPageIndex + 1} / ${Math.max(1, legacyPages.length)}`;
+        pageInfo.textContent = `${PAGE_SIZE} problems per page`;
+        sheetTitle.textContent = `Worksheet ${currentSheet}`;
+
+        probsEl.innerHTML = page.map((q, i) => {
+          const label = q.type === 'sub' ? `${q.a} − ${q.b} =` : `${q.a} + ${q.b} =`;
+          return `
+            <div class="item">
+              <div class="num">${i + 1}.</div>
+              <div class="expr">${label}</div>
+              <input class="ans" inputmode="numeric" pattern="[0-9]*" data-id="${q.id}" placeholder="…" />
+              <span class="feedback" id="fb-${q.id}"></span>
+            </div>`;
+        }).join('');
+
+        gradedThisPage = false;
+        prevBtn.disabled = (legacyPageIndex === 0);
+        nextBtn.disabled = (legacyPageIndex >= legacyPages.length - 1);
+        scoreEl.textContent = `Score: ${totalCorrect} / ${totalAttempted}`;
+
+        resetTimer();
+        const rec = recordedTimes.get(keyFor('legacy', legacyPageIndex, currentSheet));
+        pageTimeBadge.textContent = rec != null ? `Time: ${fmt(rec)}` : '—';
+      }
+
+      function gradeCurrentPage() {
+        if (gradedThisPage) return;
+        const mode = modeSel.value;
+
+        let page, getInput, getAnsKey;
+        if (mode === 'setA') {
+          page = setAPages[setAPageIndex] || [];
+          getInput = (i) => probsEl.querySelector(`.ans[data-idx="${i}"]`);
+          getAnsKey = (i) => `fb-a-${i}`;
+        } else {
+          page = legacyPages[legacyPageIndex] || [];
+          getInput = (q) => probsEl.querySelector(`.ans[data-id="${q.id}"]`);
+          getAnsKey = (q) => `fb-${q.id}`;
+        }
+
+        let pageCorrect = 0;
+        page.forEach((q, i) => {
+          const input = mode === 'setA' ? getInput(i) : getInput(q);
+          if (!input) return;
+          const val = Number(input.value);
+          const ans = Number(q.answer);
+          const fb = document.getElementById(getAnsKey(mode === 'setA' ? i : q));
+          if (val === ans) {
+            input.classList.add('correct'); input.classList.remove('wrong');
+            fb.textContent = '✓';
+            pageCorrect++;
+          } else {
+            input.classList.add('wrong'); input.classList.remove('correct');
+            fb.textContent = `→ ${ans}`;
+          }
+          input.disabled = true;
+        });
+
+        gradedThisPage = true;
+        totalCorrect += pageCorrect;
+        totalAttempted += page.length;
+        scoreEl.textContent = `Score: ${totalCorrect} / ${totalAttempted}`;
+
+        // record time
+        pauseTimer();
+        const k = mode === 'setA'
+          ? keyFor('setA', setAPageIndex)
+          : keyFor('legacy', legacyPageIndex, currentSheet);
+        recordedTimes.set(k, elapsedMs);
+        pageTimeBadge.textContent = `Time: ${fmt(elapsedMs)}`;
+      }
+
+      // ---- Legacy loading (optional) ----
+      async function loadLegacy() {
+        try {
+          const url = new URL('./data/questions.json', window.location.href);
+          const res = await fetch(url);
+          if (!res.ok) return; // silently ignore if you don't have it
+          all = await res.json();
+          sheets = [...new Set(all.map(q => q.worksheet))].sort();
+          sel.innerHTML = sheets.map(s => `<option value="${s}">${s}</option>`).join('');
+          if (sheets.length) {
+            currentSheet = sheets[0];
+            sel.value = currentSheet;
+            prepareLegacy();
+          }
+        } catch { /* ignore */ }
+      }
+      function chunk(arr, size) {
+        const out = [];
+        for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+        return out;
+      }
+      function prepareLegacy() {
+        filtered = all.filter(q => q.worksheet === currentSheet);
+        legacyPages = chunk(filtered, PAGE_SIZE);
+        legacyPageIndex = 0;
+        renderLegacyPage();
+      }
+
+      // ---- Mode switching ----
+      function switchMode() {
+        const mode = modeSel.value;
+        totalCorrect = 0; totalAttempted = 0;
+        resetTimer();
+        if (mode === 'setA') {
+          setALabel.classList.remove('hidden');
+          pageJump.classList.remove('hidden');
+          legacyPicker.classList.add('hidden');
+
+          if (!setAPages.length) setAPages = buildSetA();
+          setAPageIndex = 0;
+          renderSetAPage();
+        } else {
+          setALabel.classList.add('hidden');
+          pageJump.classList.add('hidden');
+          legacyPicker.classList.remove('hidden');
+
+          if (!sheets.length) {
+            sheetTitle.textContent = 'Legacy mode — load questions.json';
+          }
+          renderLegacyPage();
+        }
+      }
+
+      // ---- Events ----
+      modeSel.addEventListener('change', switchMode);
+      sel.addEventListener('change', () => { currentSheet = sel.value; prepareLegacy(); });
+      submitBtn.addEventListener('click', gradeCurrentPage);
+
+      nextBtn.addEventListener('click', () => {
+        if (modeSel.value === 'setA') {
+          if (setAPageIndex < setAPages.length - 1) { setAPageIndex++; renderSetAPage(); }
+        } else {
+          if (legacyPageIndex < legacyPages.length - 1) { legacyPageIndex++; renderLegacyPage(); }
+        }
+      });
+      prevBtn.addEventListener('click', () => {
+        if (modeSel.value === 'setA') {
+          if (setAPageIndex > 0) { setAPageIndex--; renderSetAPage(); }
+        } else {
+          if (legacyPageIndex > 0) { legacyPageIndex--; renderLegacyPage(); }
+        }
+      });
+
+      jumpBtn.addEventListener('click', () => {
+        let n = Number(pageInput.value);
+        if (Number.isNaN(n)) return;
+        n = Math.max(1, Math.min(200, n));
+        setAPageIndex = n - 1;
+        renderSetAPage();
+      });
+
+      // ---- Start ----
+      setAPages = buildSetA();
+      switchMode();           // default to Set A
+      loadLegacy();           // optional; only if you still use questions.json
+    </script>
+  </body>
+</html>
